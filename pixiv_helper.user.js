@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Pixiv 助手
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.1
 // @name:en      Pixiv Helper
-// @description:en Bookmark dialog, popular+no-manga default, mode chips, hover preview, new-tab open, keyboard nav, advanced search (+/-), settings panel
-// @description  接管爱心的收藏/编辑窗口 + 默认热门且不含漫画 + 全年龄/R-18/混合 + 悬停预览 + 新标签页打开 + 键盘翻页 + 高级搜索(+/-) + 设置面板
+// @description:en Bookmark dialog, popular+no-manga default, mode chips, hover preview, new-tab open, keyboard nav, advanced search (+/-), touch gestures, settings panel
+// @description  接管爱心的收藏/编辑窗口 + 默认热门且不含漫画 + 全年龄/R-18/混合 + 悬停预览 + 新标签页打开 + 键盘翻页 + 高级搜索(+/-) + 触屏手势 + 设置面板
 // @author
 // @match        https://www.pixiv.net/*
 // @updateURL    https://raw.githubusercontent.com/HungryNeko/Pixiv_Helper/main/pixiv_helper.user.js
@@ -18,6 +18,8 @@
 /* ================= 语言：按浏览器语言自动切换 中文 / English ================= */
 var ZH = /^zh/i.test(navigator.language || '');
 function L(zh, en) { return ZH ? zh : en; }
+var IS_TOUCH = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
+var IS_COARSE = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 
 /* ================= 基础工具 ================= */
 function el(tag, style, text) {
@@ -55,9 +57,12 @@ var FEATURES = [
     ['preview', L('悬停预览原图，滚轮翻页', 'Hover preview of originals, wheel to flip pages')],
     ['newTab', L('点作品：在新标签页打开', 'Click a work: open in new tab')],
     ['keynav', L('作品页 ← → 键翻页', 'Artwork page: ← → keys to switch works')],
-    ['adv', L('高级搜索：+必须含 / -排除', 'Advanced search: +must include / -exclude')]
+    ['adv', L('高级搜索：+必须含 / -排除', 'Advanced search: +must include / -exclude')],
+    ['tpreview', L('触屏：长按 / 双指轻点缩略图全屏预览，左右滑动翻图', 'Touch: long-press / two-finger tap a thumbnail for full-screen preview, swipe to flip')],
+    ['tbtn', L('触屏：作品页左右边缘翻页按钮', 'Touch: edge buttons to switch works')],
+    ['tswipe', L('触屏：作品页左右滑动切换作品', 'Touch: swipe left/right to switch works')]
 ];
-var cfg = { hot: 1, noManga: 1, modes: 1, heart: 1, preview: 1, newTab: 1, keynav: 1, adv: 1, navSource: 'search' };
+var cfg = { hot: 1, noManga: 1, modes: 1, heart: 1, preview: 1, newTab: 1, keynav: 1, adv: 1, tpreview: 1, tbtn: 1, tswipe: 1, navSource: 'search' };
 try { Object.assign(cfg, JSON.parse(localStorage.getItem('hs_cfg') || '{}')); } catch (e) { }
 function saveCfg() { try { localStorage.setItem('hs_cfg', JSON.stringify(cfg)); } catch (e) { } }
 
@@ -379,6 +384,8 @@ function workFromLink(a) {
 }
 
 function workOfHeart(btn) {
+    var dw = btn.getAttribute && btn.getAttribute('data-hs-work');
+    if (dw) return { type: 'illust', id: dw };
     var href = btn.tagName === 'A' ? btn.getAttribute('href') || '' : '';
     var m = href.match(/illust_id=(\d+)/);
     if (m) return { type: 'illust', id: m[1] };
@@ -410,6 +417,7 @@ function paintHeart(btn, on) {
 }
 
 document.addEventListener('click', function (e) {
+    if (Date.now() < suppressClickUntil) { e.preventDefault(); e.stopImmediatePropagation(); return; }   // 长按/双指预览后吞掉随后的点击
     var heart = findHeart(e.target);
     if (heart) {
         if (!cfg.heart) return;
@@ -852,6 +860,7 @@ function stepWork(dir) {
 
 // 在 window 捕获阶段最先接管 ←/→，并吞掉 Pixiv 自带的翻页（作者作品），只走我们的逻辑
 function arrowKey(e) {
+    if (tp.open) return false;
     if (!cfg.keynav || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return false;
     if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || dialogEl) return false;
     var t = e.target;
@@ -873,7 +882,7 @@ function arrowKey(e) {
 /* ================= 右下角：运行指示 + 设置 + 翻页来源提示 ================= */
 var gear = el('button', {
     position: 'fixed', right: '14px', bottom: '14px', zIndex: '10002',
-    width: '30px', height: '30px', borderRadius: '50%', border: 'none', padding: '0',
+    width: IS_COARSE ? '40px' : '30px', height: IS_COARSE ? '40px' : '30px', borderRadius: '50%', border: 'none', padding: '0',
     background: '#3a3a3a', color: '#fff', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer',
     boxShadow: '0 2px 6px rgba(0,0,0,0.35)', opacity: '0.75'
 }, 'P');
@@ -948,12 +957,15 @@ function updateHud() {
 
 function applyCfg() {
     if (!cfg.preview) hidePreview();
+    if (!cfg.tpreview) tpClose();
+    updateEdge();
     ensureModeChips();
     ensureAdv();
     updateHud();
 }
 
 function updateUI() {
+    updateEdge();
     ensureModeChips();
     ensureAdv();
     updateHud();
@@ -1109,6 +1121,8 @@ function showPreview(id, token, a) {
 
 document.addEventListener('mouseover', function (e) {
     if (!cfg.preview) return;
+    if (Date.now() - lastTouchAt < 1000) return;                                   // 触屏点按产生的模拟悬停，不要弹悬停预览
+    if (window.matchMedia && !window.matchMedia('(any-hover: hover)').matches) return;
     var a = e.target.closest ? e.target.closest('a[href]') : null;
     if (a && a === pvLink) return;
     var id = a && pvGetId(a);
@@ -1131,6 +1145,305 @@ document.addEventListener('wheel', function (e) {
 window.addEventListener('scroll', function () {
     if (pvBox.style.display !== 'none') hidePreview();
 }, true);
+
+/* ================= 触屏（手机/平板）：长按或双指轻点预览、全屏滑动翻图、作品页按钮和滑动 ================= */
+var lastTouchAt = 0, suppressClickUntil = 0;
+var tp = { open: false, ids: [], idx: 0, pidx: 0, count: 0, cur: null, token: 0, orig: false, goLast: false, busy: false, anim: null, urls: [], cache: {} };
+
+var tpEl = el('div', {
+    position: 'fixed', top: '0', left: '0', right: '0', bottom: '0', display: 'none',
+    background: 'rgba(0,0,0,0.95)', zIndex: '9999', userSelect: 'none', webkitUserSelect: 'none',
+    touchAction: 'pan-y pinch-zoom', overscrollBehavior: 'contain'
+});
+tpEl.id = 'hs-tpv';
+var tpImg = el('img', {
+    position: 'absolute', top: '0', left: '0', width: '100%', height: '100%',
+    objectFit: 'contain', pointerEvents: 'none'
+});
+var tpBar = el('div', {
+    position: 'absolute', left: '0', right: '0', bottom: '0', padding: '8px 6px calc(8px + env(safe-area-inset-bottom))',
+    background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px'
+});
+var tpLabel = el('div', { color: '#fff', fontSize: '13px', textAlign: 'center', flex: '1', minWidth: '0' });
+function tpBtn(text, title) {
+    var b = el('button', {
+        minWidth: '44px', height: '44px', border: 'none', borderRadius: '22px', padding: '0 10px',
+        background: 'rgba(255,255,255,0.15)', color: '#fff', fontSize: '20px', cursor: 'pointer', lineHeight: '1'
+    }, text);
+    b.title = title; b.setAttribute('data-tpb', '1');
+    return b;
+}
+var tpClose_ = tpBtn('✕', L('关闭', 'Close'));
+var tpPrev = tpBtn('‹', L('上一张', 'Previous'));
+var tpNext = tpBtn('›', L('下一张', 'Next'));
+var tpHd = tpBtn('HD', L('切换原图', 'Toggle original'));
+tpHd.style.fontSize = '14px';
+var tpOpenBtn = tpBtn('↗', L('打开作品页', 'Open work page'));
+var tpHeart = tpBtn('', L('收藏', 'Bookmark'));
+tpHeart.innerHTML = HEART_SVG;
+tpHeart.firstChild.setAttribute('width', '28'); tpHeart.firstChild.setAttribute('height', '28');
+tpHeart.style.padding = '0';
+[tpClose_, tpPrev, tpLabel, tpNext, tpHeart, tpHd, tpOpenBtn].forEach(function (n) { tpBar.appendChild(n); });
+tpEl.appendChild(tpImg);
+tpEl.appendChild(tpBar);
+document.body.appendChild(tpEl);
+
+function tpCollect() {
+    var seen = {}, ids = [];
+    Array.prototype.forEach.call(document.querySelectorAll('a[href^="/artworks/"]'), function (a) {
+        if (a.closest('#hs-tpv')) return;
+        if (!a.querySelector('img') && a.getAttribute('data-ga4-label') !== 'thumbnail_link') return;   // 还没加载图片的占位卡片也算
+        if (a.offsetParent === null && getComputedStyle(a).position !== 'fixed') return;
+        var m = a.pathname.match(/^\/artworks\/(\d+)/);
+        if (!m || seen[m[1]]) return;
+        seen[m[1]] = 1; ids.push(m[1]);
+    });
+    return ids;
+}
+
+function tpPages(id) {
+    if (!tp.cache[id]) {
+        tp.cache[id] = ajaxJson('/ajax/illust/' + id + '/pages').then(function (j) {
+            return j.body.map(function (p) { return { regular: p.urls.regular, original: p.urls.original }; });
+        });
+        tp.cache[id].catch(function () { delete tp.cache[id]; });
+    }
+    return tp.cache[id];
+}
+
+function tpStopAnim() {
+    clearTimeout(tp.anim); tp.anim = null;
+    tp.urls.forEach(function (u) { URL.revokeObjectURL(u); });
+    tp.urls = [];
+}
+
+function tpUgoira(id, tk) {
+    ajaxJson('/ajax/illust/' + id + '/ugoira_meta?lang=zh').then(function (j) {
+        var m = j.body;
+        if (tk !== tp.token || !m || !m.frames || !m.frames.length) return;
+        return fetch(m.originalSrc || m.src).then(function (r) { return r.arrayBuffer(); })
+            .then(unzip).then(function (files) {
+                if (tk !== tp.token) return;
+                var type = m.mime_type || 'image/jpeg';
+                tp.urls = m.frames.map(function (f) { return URL.createObjectURL(new Blob([files[f.file]], { type: type })); });
+                var n = 0;
+                (function tick() {
+                    if (tk !== tp.token) return;
+                    tpImg.src = tp.urls[n];
+                    var d = m.frames[n].delay || 100;
+                    n = (n + 1) % tp.urls.length;
+                    tp.anim = setTimeout(tick, d);
+                })();
+            });
+    }).catch(function () { });
+}
+
+function tpShow() {
+    var id = tp.ids[tp.idx], tk = ++tp.token;
+    tpStopAnim();
+    tp.cur = id; tp.count = 0;
+    tpHeart.setAttribute('data-hs-work', id);
+    tpLabel.textContent = '…';
+    tpPages(id).then(function (pg) {
+        if (tk !== tp.token) return;
+        tp.count = pg.length;
+        if (tp.goLast) { tp.pidx = pg.length - 1; tp.goLast = false; }
+        tp.pidx = Math.max(0, Math.min(tp.pidx, pg.length - 1));
+        tpImg.src = tp.orig ? pg[tp.pidx].original : pg[tp.pidx].regular;
+        tpLabel.textContent = (tp.pidx + 1) + '/' + pg.length + '　#' + (tp.idx + 1) + '/' + tp.ids.length;
+        if (pg.length > 1 && tp.pidx + 1 < pg.length) new Image().src = tp.orig ? pg[tp.pidx + 1].original : pg[tp.pidx + 1].regular;
+        else if (tp.idx + 1 < tp.ids.length) tpPages(tp.ids[tp.idx + 1]).then(function (n) { new Image().src = n[0].regular; }).catch(function () { });
+        if (pg.length === 1) tpUgoira(id, tk);
+    }).catch(function () { if (tk === tp.token) tpLabel.textContent = L('加载失败', 'Load failed'); });
+    bookmarkState({ type: 'illust', id: id }).then(function (bd) {
+        if (tk === tp.token) paintHeart(tpHeart, !!bd);
+    }).catch(function () { });
+}
+
+function tpWork(d, last) {
+    var i = tp.idx + d;
+    if (i < 0) { toast(L('已经是第一个', 'Already the first')); return; }
+    if (i >= tp.ids.length) {
+        if (tp.busy) return;
+        tp.busy = true; toast(L('加载下一页…', 'Loading next page…'));
+        recordCtx();
+        var ctx = readCtx();
+        var ok = ctx && ctx.ids.indexOf(tp.ids[tp.ids.length - 1]) !== -1;
+        (ok ? extendSearch(ctx) : Promise.resolve([])).then(function (fresh) {
+            if (!fresh.length) { toast(L('没有更多了', 'No more results')); return; }
+            fresh.forEach(function (x) { if (tp.ids.indexOf(x) === -1) tp.ids.push(x); });
+            tp.idx = i; tp.pidx = 0; tp.goLast = false; tpShow();
+        }).catch(function (e) { toast(e.message); }).then(function () { tp.busy = false; });
+        return;
+    }
+    tp.idx = i; tp.pidx = 0; tp.goLast = !!last; tpShow();
+}
+
+// 把一个作品的所有图 + 列表里的所有作品，当成一本连续的画册翻
+function tpStep(dir) {
+    if (!tp.open || !tp.count) return;
+    if (dir > 0) { if (tp.pidx < tp.count - 1) { tp.pidx++; tpShow(); } else tpWork(1, false); }
+    else { if (tp.pidx > 0) { tp.pidx--; tpShow(); } else tpWork(-1, true); }
+}
+
+function tpOpen(a) {
+    var m = a.pathname.match(/^\/artworks\/(\d+)/);
+    if (!m) return;
+    hidePreview();
+    tp.ids = tpCollect();
+    if (tp.ids.indexOf(m[1]) === -1) tp.ids.unshift(m[1]);
+    tp.idx = tp.ids.indexOf(m[1]); tp.pidx = 0; tp.goLast = false; tp.open = true;
+    tpEl.style.display = 'block';
+    tpBar.style.display = 'flex';
+    document.documentElement.style.overflow = 'hidden';
+    gear.style.display = 'none'; panel.style.display = 'none';
+    updateEdge();
+    tpShow();
+}
+
+function tpClose() {
+    if (!tp.open) return;
+    tp.open = false; tp.token++;
+    tpStopAnim();
+    tpEl.style.display = 'none';
+    tpImg.removeAttribute('src');
+    document.documentElement.style.overflow = '';
+    gear.style.display = '';
+    updateEdge();
+}
+
+tpClose_.addEventListener('click', tpClose);
+tpPrev.addEventListener('click', function () { tpStep(-1); });
+tpNext.addEventListener('click', function () { tpStep(1); });
+tpHd.addEventListener('click', function () { tp.orig = !tp.orig; tpHd.style.background = tp.orig ? '#007AFF' : 'rgba(255,255,255,0.15)'; if (tp.open) tpShow(); });
+tpOpenBtn.addEventListener('click', function () { if (tp.cur) window.open('/artworks/' + tp.cur, '_blank'); });
+
+var tpG = null;
+tpEl.addEventListener('touchstart', function (e) {
+    tpG = null;
+    if (e.touches.length !== 1 || (e.target.closest && e.target.closest('[data-tpb]'))) return;
+    tpG = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() };
+}, { passive: true });
+tpEl.addEventListener('touchend', function (e) {
+    var g = tpG; tpG = null;
+    if (!g) return;
+    var t = e.changedTouches[0], dx = t.clientX - g.x, dy = t.clientY - g.y;
+    if (window.visualViewport && window.visualViewport.scale > 1.02) return;   // 放大查看时不翻页
+    if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) tpStep(dx < 0 ? 1 : -1);
+    else if (dy > 110 && dy > 1.5 * Math.abs(dx)) tpClose();
+    else if (Math.abs(dx) < 10 && Math.abs(dy) < 10 && Date.now() - g.t < 300)
+        tpBar.style.display = tpBar.style.display === 'none' ? 'flex' : 'none';
+}, { passive: true });
+// 电脑/外接键盘：全屏预览里也能用 ← → Esc
+window.addEventListener('keydown', function (e) {
+    if (!tp.open) return;
+    if (e.key === 'ArrowRight') tpStep(1);
+    else if (e.key === 'ArrowLeft') tpStep(-1);
+    else if (e.key === 'Escape') tpClose();
+    else return;
+    e.preventDefault(); e.stopImmediatePropagation();
+}, true);
+
+// 缩略图上：长按 或 双指轻点 → 全屏预览（不会进入作品页）
+function thumbAt(t) {
+    var a = t.closest ? t.closest('a[href^="/artworks/"]') : null;
+    if (!a || !a.querySelector('img') || a.closest('#hs-tpv') || (t.closest && t.closest('button')) || !pvGetId(a)) return null;
+    return a;
+}
+var lp = null, two = null;
+function cancelPress() { if (lp) { clearTimeout(lp.timer); lp = null; } }
+document.addEventListener('touchstart', function (e) {
+    lastTouchAt = Date.now();
+    if (!cfg.tpreview || tp.open) return;
+    var a = thumbAt(e.target);
+    cancelPress();
+    if (!a) { two = null; return; }
+    var t = e.touches[0];
+    if (e.touches.length === 2) {
+        two = { a: a, t: Date.now(), x: t.clientX, y: t.clientY };
+        if (e.cancelable) e.preventDefault();          // 不要触发页面缩放
+    } else if (e.touches.length === 1) {
+        two = null;
+        lp = { a: a, x: t.clientX, y: t.clientY, timer: setTimeout(function () {
+            var aa = lp && lp.a; lp = null;
+            if (!aa) return;
+            suppressClickUntil = Date.now() + 1500;
+            tpOpen(aa);
+        }, 450) };
+    }
+}, { passive: false, capture: true });
+document.addEventListener('touchmove', function (e) {
+    var t = e.touches[0];
+    if (lp && Math.hypot(t.clientX - lp.x, t.clientY - lp.y) > 10) cancelPress();
+    if (two && Math.hypot(t.clientX - two.x, t.clientY - two.y) > 30) two = null;
+}, { passive: true, capture: true });
+function touchEnd(e) {
+    cancelPress();
+    if (two && e.touches.length === 0 && e.type === 'touchend' && Date.now() - two.t < 450) {
+        var aa = two.a; two = null;
+        suppressClickUntil = Date.now() + 800;
+        tpOpen(aa);
+    } else if (e.touches.length === 0) two = null;
+}
+document.addEventListener('touchend', touchEnd, { passive: true, capture: true });
+document.addEventListener('touchcancel', function () { cancelPress(); two = null; }, { passive: true, capture: true });
+document.addEventListener('contextmenu', function (e) {
+    if (cfg.tpreview && Date.now() - lastTouchAt < 2000 && thumbAt(e.target)) e.preventDefault();
+}, true);
+if (IS_TOUCH) {
+    var st = document.createElement('style');
+    st.textContent = 'a[href^="/artworks/"] img{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}';
+    document.head.appendChild(st);
+}
+
+// 作品页：左右边缘翻页按钮 + 左右滑动
+function edgeBtn(side) {
+    var b = el('button', {
+        position: 'fixed', top: '50%', transform: 'translateY(-50%)', width: '34px', height: '76px',
+        border: 'none', background: 'rgba(0,0,0,0.35)', color: '#fff', fontSize: '26px', padding: '0',
+        zIndex: '9990', display: 'none', cursor: 'pointer', lineHeight: '1'
+    }, side < 0 ? '‹' : '›');
+    b.style[side < 0 ? 'left' : 'right'] = '0';
+    b.style[side < 0 ? 'borderRadius' : 'borderRadius'] = side < 0 ? '0 38px 38px 0' : '38px 0 0 38px';
+    b.title = side < 0 ? L('上一个作品', 'Previous work') : L('下一个作品', 'Next work');
+    b.addEventListener('click', function (e) { e.stopPropagation(); stepWork(side); });
+    document.body.appendChild(b);
+    return b;
+}
+var edgeL = edgeBtn(-1), edgeR = edgeBtn(1);
+function updateEdge() {
+    var w = getWorkInfo();
+    var show = cfg.tbtn && IS_TOUCH && w && w.type === 'illust' && !tp.open;
+    edgeL.style.display = edgeR.style.display = show ? 'block' : 'none';
+}
+function hScrollable(n) {
+    for (; n && n !== document.body && n.nodeType === 1; n = n.parentElement) {
+        if (n.scrollWidth > n.clientWidth + 4) {
+            var ov = getComputedStyle(n).overflowX;
+            if (ov === 'auto' || ov === 'scroll') return true;
+        }
+    }
+    return false;
+}
+var sw = null;
+document.addEventListener('touchstart', function (e) {
+    sw = null;
+    if (!cfg.tswipe || tp.open || dialogEl || e.touches.length !== 1) return;
+    var w = getWorkInfo();
+    if (!w || w.type !== 'illust') return;
+    var t = e.touches[0];
+    if (t.clientX < 28 || t.clientX > window.innerWidth - 28) return;     // 留出系统边缘返回手势
+    if (window.visualViewport && window.visualViewport.scale > 1.02) return;
+    if (e.target.closest && e.target.closest('input,textarea,select,[role="dialog"],#hs-tpv')) return;
+    if (hScrollable(e.target)) return;
+    sw = { x: t.clientX, y: t.clientY, t: Date.now() };
+}, { passive: true });
+document.addEventListener('touchend', function (e) {
+    var s = sw; sw = null;
+    if (!s || Date.now() - s.t > 700) return;
+    var t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y;
+    if (Math.abs(dx) > 90 && Math.abs(dy) < 45 && Math.abs(dx) > 2.5 * Math.abs(dy)) stepWork(dx < 0 ? 1 : -1);
+}, { passive: true });
 
 /* ================= 启动 ================= */
 window.__hs = { cfg: cfg, parseQ: parseQ, passes: passes, searchApi: searchApi };
