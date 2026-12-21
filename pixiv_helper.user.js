@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv 助手
 // @namespace    http://tampermonkey.net/
-// @version      1.2.1
+// @version      1.2.2
 // @name:en      Pixiv Helper
 // @description:en Bookmark dialog, popular+no-manga default, mode chips, hover preview, new-tab open, keyboard nav, advanced search (+/-), touch gestures, settings panel
 // @description  接管爱心的收藏/编辑窗口 + 默认热门且不含漫画 + 全年龄/R-18/混合 + 悬停预览 + 新标签页打开 + 键盘翻页 + 高级搜索(+/-) + 触屏手势 + 设置面板
@@ -342,7 +342,7 @@ function openBookmarkDialog(work, heart) {
     document.body.appendChild(overlay);
     paintSeg();
     render();
-    input.focus();
+    if (!IS_COARSE) input.focus();      // 手机/平板不自动聚焦，否则一打开窗口就弹出输入法
 
     setStatus(L('加载中…', 'Loading…'), true);
     var tagsReq = uid
