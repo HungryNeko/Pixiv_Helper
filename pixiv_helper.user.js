@@ -7,6 +7,8 @@
 // @description  接管爱心的收藏/编辑窗口 + 默认热门且不含漫画 + 全年龄/R-18/混合 + 悬停预览 + 新标签页打开 + 键盘翻页 + 高级搜索(+/-) + 设置面板
 // @author
 // @match        https://www.pixiv.net/*
+// @updateURL    https://raw.githubusercontent.com/HungryNeko/Pixiv_Helper/main/pixiv_helper.user.js
+// @downloadURL  https://raw.githubusercontent.com/HungryNeko/Pixiv_Helper/main/pixiv_helper.user.js
 // @grant        none
 // ==/UserScript==
 
