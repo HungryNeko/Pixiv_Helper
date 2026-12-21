@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv 助手
 // @namespace    http://tampermonkey.net/
-// @version      1.2
+// @version      1.2.1
 // @name:en      Pixiv Helper
 // @description:en Bookmark dialog, popular+no-manga default, mode chips, hover preview, new-tab open, keyboard nav, advanced search (+/-), touch gestures, settings panel
 // @description  接管爱心的收藏/编辑窗口 + 默认热门且不含漫画 + 全年龄/R-18/混合 + 悬停预览 + 新标签页打开 + 键盘翻页 + 高级搜索(+/-) + 触屏手势 + 设置面板
@@ -386,13 +386,15 @@ function openBookmarkDialog(work, heart) {
 
 /* ================= 接管原生爱心按钮 / 新标签页打开 ================= */
 function findHeart(target) {
-    var btn = target && target.closest ? target.closest('button,a') : null;
+    // 电脑版：<button>/<a>；手机版：<div class="…works-bookmark-button…">，路径写法也不同（M21 5.5 带空格）
+    var btn = target && target.closest ? target.closest('button,a,[class*="bookmark-button"]') : null;
     if (!btn) return null;
     var svg = btn.querySelector('svg[viewBox="0 0 32 32"]');
     if (!svg) return null;
+    if (/bookmark-button/.test(btn.className && btn.className.baseVal === undefined ? btn.className : '')) return btn;
     var ps = svg.querySelectorAll('path');
     for (var i = 0; i < ps.length; i++) {
-        if (/M21,5\.5/.test(ps[i].getAttribute('d') || '')) return btn;
+        if (/M21[ ,]5\.5/.test(ps[i].getAttribute('d') || '')) return btn;
     }
     return null;
 }
@@ -410,6 +412,7 @@ function workFromLink(a) {
 function workOfHeart(btn) {
     var dw = btn.getAttribute && btn.getAttribute('data-hs-work');
     if (dw) return { type: 'illust', id: dw };
+    if (btn.closest && btn.closest('[class*="work-interactions"]') && getWorkInfo()) return getWorkInfo();   // 手机版作品页自己的爱心
     var href = btn.tagName === 'A' ? btn.getAttribute('href') || '' : '';
     var m = href.match(/illust_id=(\d+)/);
     if (m) return { type: 'illust', id: m[1] };
@@ -436,8 +439,15 @@ function paintHeart(btn, on) {
     var svg = btn.querySelector('svg');
     if (!svg) return;
     var inner = svg.querySelector('path[class*="charcoal"]');
-    svg.style.color = on ? '#ff4060' : '#1f1f1f';
-    if (inner) inner.style.fill = on ? '#ff4060' : '';
+    if (inner) {
+        svg.style.color = on ? '#ff4060' : '#1f1f1f';
+        inner.style.fill = on ? '#ff4060' : '';
+    } else {      // 手机版：已收藏是一个红色实心心，未收藏是白底描边心
+        Array.prototype.forEach.call(svg.querySelectorAll('path'), function (p) {
+            p.style.fill = on ? '#FF4060' : 'white';
+            p.style.stroke = on ? 'none' : '#1F1F1F';
+        });
+    }
 }
 
 document.addEventListener('click', function (e) {
