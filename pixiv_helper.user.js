@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv 助手
 // @namespace    http://tampermonkey.net/
-// @version      1.1
+// @version      1.2
 // @name:en      Pixiv Helper
 // @description:en Bookmark dialog, popular+no-manga default, mode chips, hover preview, new-tab open, keyboard nav, advanced search (+/-), touch gestures, settings panel
 // @description  接管爱心的收藏/编辑窗口 + 默认热门且不含漫画 + 全年龄/R-18/混合 + 悬停预览 + 新标签页打开 + 键盘翻页 + 高级搜索(+/-) + 触屏手势 + 设置面板
@@ -38,14 +38,15 @@ function ajaxJson(url) {
         });
 }
 
-function toast(msg) {
+function toast(msg, ms) {
     var t = el('div', {
         position: 'fixed', left: '50%', bottom: '80px', transform: 'translateX(-50%)',
         background: 'rgba(0,0,0,0.8)', color: '#fff', padding: '8px 18px',
         borderRadius: '18px', fontSize: '14px', zIndex: '10001'
     }, msg);
     document.body.appendChild(t);
-    setTimeout(function () { t.remove(); }, 2000);
+    if (ms !== 0) setTimeout(function () { t.remove(); }, ms || 2000);   // ms=0：不自动消失，由调用方 remove
+    return t;
 }
 
 /* ================= 设置 ================= */
@@ -280,36 +281,59 @@ function openBookmarkDialog(work, heart) {
 
     closeBtn.addEventListener('click', closeDialog);
 
-    function finish(wantBookmarked, okMsg) {
-        return bookmarkState(work).then(function (bd) {
-            if (!!bd !== wantBookmarked) throw new Error(L('提交后状态没变，可能被 Pixiv 拒绝', 'State unchanged after submit; Pixiv may have rejected it'));
-            paintHeart(heart, wantBookmarked);
-            closeDialog(); toast(okMsg);
+    // 点保存 / 取消收藏后：立刻关掉窗口，请求和校验都在后台做。
+    // Pixiv 经常提交成功了却不返回消息，所以不看返回，隔一会儿再回头查几次真实状态。
+    function sameTags(a, b) {
+        if (a.length !== b.length) return false;
+        var set = new Set(a);
+        return b.every(function (t) { return set.has(t); });
+    }
+    function verifyLater(check, onOk, onFail) {
+        var delays = [800, 2500, 6000, 12000], i = 0;
+        (function next() {
+            setTimeout(function () {
+                check().then(function (ok) {
+                    if (ok) onOk();
+                    else if (++i < delays.length) next();
+                    else onFail();
+                }).catch(function () {
+                    if (++i < delays.length) next(); else onFail();
+                });
+            }, delays[i]);
+        })();
+    }
+    function submitInBackground(f, check, wantBookmarked, okMsg) {
+        var pending = toast(L('提交中…', 'Submitting…'), 0);
+        closeDialog();
+        var done = function () { pending.remove(); };
+        postForm(f).catch(function () { /* 没返回也可能已经成功，交给后面的校验判断 */ }).then(function () {
+            verifyLater(check, function () {
+                done(); paintHeart(heart, wantBookmarked); toast(okMsg);
+            }, function () {
+                done(); toast(L('提交后一直没看到变化，可能没成功，请刷新页面确认', 'No change seen after submitting; it may have failed. Refresh to check.'), 5000);
+            });
         });
     }
 
     saveBtn.addEventListener('click', function () {
         if (busy || !legacy) return;
-        busy = true; setStatus(L('提交中…', 'Submitting…'), true);
+        busy = true;
         var f = formData(legacy.addForm, legacy.url);
-        f.data.set('tag', Array.from(selected).join(' '));
-        f.data.set('restrict', String(restrict));
+        var tags = Array.from(selected), rs = restrict, wasBookmarked = legacy.bookmarked;
+        f.data.set('tag', tags.join(' '));
+        f.data.set('restrict', String(rs));
         f.data.set('comment', comment);
-        postForm(f).then(function () {
-            return finish(true, legacy.bookmarked ? L('已更新收藏', 'Bookmark updated') : L('已收藏', 'Bookmarked'));
-        }).catch(function (e) {
-            setStatus(e.message, false);
-        }).then(function () { busy = false; });
+        submitInBackground(f, function () {
+            return loadLegacy(work).then(function (l) { return l.bookmarked && l.restrict === rs && sameTags(l.tags, tags); });
+        }, true, wasBookmarked ? L('已更新收藏', 'Bookmark updated') : L('已收藏', 'Bookmarked'));
     });
 
     delBtn.addEventListener('click', function () {
         if (busy || !legacy || !legacy.delForm) return;
-        busy = true; setStatus(L('提交中…', 'Submitting…'), true);
-        postForm(formData(legacy.delForm, legacy.url)).then(function () {
-            return finish(false, L('已取消收藏', 'Bookmark removed'));
-        }).catch(function (e) {
-            setStatus(e.message, false);
-        }).then(function () { busy = false; });
+        busy = true;
+        submitInBackground(formData(legacy.delForm, legacy.url), function () {
+            return bookmarkState(work).then(function (bd) { return !bd; });
+        }, false, L('已取消收藏', 'Bookmark removed'));
     });
 
     dialogEl = overlay;
