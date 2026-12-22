@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv 助手
 // @namespace    http://tampermonkey.net/
-// @version      1.2.2
+// @version      1.3.0
 // @name:en      Pixiv Helper
 // @description:en Bookmark dialog, popular+no-manga default, mode chips, hover preview, new-tab open, keyboard nav, advanced search (+/-), touch gestures, settings panel
 // @description  接管爱心的收藏/编辑窗口 + 默认热门且不含漫画 + 全年龄/R-18/混合 + 悬停预览 + 新标签页打开 + 键盘翻页 + 高级搜索(+/-) + 触屏手势 + 设置面板
@@ -452,6 +452,10 @@ function paintHeart(btn, on) {
 
 document.addEventListener('click', function (e) {
     if (Date.now() < suppressClickUntil) { e.preventDefault(); e.stopImmediatePropagation(); return; }   // 长按/双指预览后吞掉随后的点击
+    if (e.altKey && cfg.tpreview && !tp.open) {                                                          // 电脑：Alt+点击缩略图 = 全屏预览
+        var ta = thumbAt(e.target);
+        if (ta) { e.preventDefault(); e.stopImmediatePropagation(); tpOpen(ta); return; }
+    }
     var heart = findHeart(e.target);
     if (heart) {
         if (!cfg.heart) return;
@@ -1194,15 +1198,18 @@ var tpImg = el('img', {
     position: 'absolute', top: '0', left: '0', width: '100%', height: '100%',
     objectFit: 'contain', pointerEvents: 'none'
 });
+// 控制按钮全部收在右下角一小块里：图片完整显示，最多只遮住右下角
 var tpBar = el('div', {
-    position: 'absolute', left: '0', right: '0', bottom: '0', padding: '8px 6px calc(8px + env(safe-area-inset-bottom))',
-    background: 'rgba(0,0,0,0.65)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px'
+    position: 'absolute', right: 'calc(8px + env(safe-area-inset-right))', bottom: 'calc(8px + env(safe-area-inset-bottom))',
+    display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px', maxWidth: 'calc(100% - 16px)'
 });
-var tpLabel = el('div', { color: '#fff', fontSize: '13px', textAlign: 'center', flex: '1', minWidth: '0' });
+var tpLabel = el('div', {
+    color: '#fff', fontSize: '12px', padding: '2px 9px', borderRadius: '10px', background: 'rgba(0,0,0,0.55)'
+});
 function tpBtn(text, title) {
     var b = el('button', {
-        minWidth: '44px', height: '44px', border: 'none', borderRadius: '22px', padding: '0 10px',
-        background: 'rgba(255,255,255,0.15)', color: '#fff', fontSize: '20px', cursor: 'pointer', lineHeight: '1'
+        width: '40px', height: '40px', border: 'none', borderRadius: '20px', padding: '0',
+        background: 'rgba(0,0,0,0.55)', color: '#fff', fontSize: '20px', cursor: 'pointer', lineHeight: '1'
     }, text);
     b.title = title; b.setAttribute('data-tpb', '1');
     return b;
@@ -1211,13 +1218,25 @@ var tpClose_ = tpBtn('✕', L('关闭', 'Close'));
 var tpPrev = tpBtn('‹', L('上一张', 'Previous'));
 var tpNext = tpBtn('›', L('下一张', 'Next'));
 var tpHd = tpBtn('HD', L('切换原图', 'Toggle original'));
-tpHd.style.fontSize = '14px';
+tpHd.style.fontSize = '13px';
 var tpOpenBtn = tpBtn('↗', L('打开作品页', 'Open work page'));
+var tpInfoBtn = tpBtn('ⓘ', L('作者和标签', 'Author and tags'));
+tpInfoBtn.style.fontSize = '18px';
 var tpHeart = tpBtn('', L('收藏', 'Bookmark'));
 tpHeart.innerHTML = HEART_SVG;
-tpHeart.firstChild.setAttribute('width', '28'); tpHeart.firstChild.setAttribute('height', '28');
-tpHeart.style.padding = '0';
-[tpClose_, tpPrev, tpLabel, tpNext, tpHeart, tpHd, tpOpenBtn].forEach(function (n) { tpBar.appendChild(n); });
+tpHeart.firstChild.setAttribute('width', '26'); tpHeart.firstChild.setAttribute('height', '26');
+tpHeart.style.display = 'flex'; tpHeart.style.alignItems = 'center'; tpHeart.style.justifyContent = 'center';
+// 作者 / 标签：小卡片，放在按钮上方；手机上默认收起，宽屏（iPad 横屏、电脑）默认展开
+var tpInfo = el('div', {
+    maxWidth: 'min(300px, 70vw)', maxHeight: '28vh', overflowY: 'auto', padding: '8px 10px', borderRadius: '10px',
+    background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: '12px', lineHeight: '1.5', display: 'none'
+});
+tpInfo.setAttribute('data-tpb', '1');
+var tpGrid = el('div', { display: 'grid', gridTemplateColumns: 'repeat(4, 40px)', gap: '4px' });
+[tpPrev, tpNext, tpHeart, tpClose_, tpHd, tpOpenBtn, tpInfoBtn].forEach(function (n) { tpGrid.appendChild(n); });
+tpBar.appendChild(tpInfo);
+tpBar.appendChild(tpLabel);
+tpBar.appendChild(tpGrid);
 tpEl.appendChild(tpImg);
 tpEl.appendChild(tpBar);
 document.body.appendChild(tpEl);
@@ -1272,6 +1291,17 @@ function tpUgoira(id, tk) {
     }).catch(function () { });
 }
 
+var tpInfoOn = false;
+function tpFillInfo(b) {
+    tpInfo.textContent = '';
+    var t = el('div', { fontWeight: 'bold', marginBottom: '2px' }, b.title || '');
+    var u = el('a', { color: '#9cf', textDecoration: 'none', display: 'inline-block', marginBottom: '4px' }, b.userName || '');
+    u.href = '/users/' + b.userId; u.target = '_blank'; u.setAttribute('data-tpb', '1');
+    tpInfo.appendChild(t); tpInfo.appendChild(u);
+    var tags = (b.tags && b.tags.tags || []).map(function (x) { return x.tag; }).slice(0, 15);
+    if (tags.length) tpInfo.appendChild(el('div', { opacity: '0.85' }, tags.map(function (x) { return '#' + x; }).join('  ')));
+}
+function tpApplyInfo() { tpInfo.style.display = tpInfoOn ? 'block' : 'none'; tpInfoBtn.style.background = tpInfoOn ? '#007AFF' : 'rgba(0,0,0,0.55)'; }
 function tpShow() {
     var id = tp.ids[tp.idx], tk = ++tp.token;
     tpStopAnim();
@@ -1289,8 +1319,12 @@ function tpShow() {
         else if (tp.idx + 1 < tp.ids.length) tpPages(tp.ids[tp.idx + 1]).then(function (n) { new Image().src = n[0].regular; }).catch(function () { });
         if (pg.length === 1) tpUgoira(id, tk);
     }).catch(function () { if (tk === tp.token) tpLabel.textContent = L('加载失败', 'Load failed'); });
-    bookmarkState({ type: 'illust', id: id }).then(function (bd) {
-        if (tk === tp.token) paintHeart(tpHeart, !!bd);
+    tpInfo.textContent = '';
+    workApi({ type: 'illust', id: id }).then(function (j) {
+        if (tk !== tp.token) return;
+        var b = j.body;
+        paintHeart(tpHeart, !!b.bookmarkData);
+        tpFillInfo(b);
     }).catch(function () { });
 }
 
@@ -1329,6 +1363,7 @@ function tpOpen(a) {
     tp.idx = tp.ids.indexOf(m[1]); tp.pidx = 0; tp.goLast = false; tp.open = true;
     tpEl.style.display = 'block';
     tpBar.style.display = 'flex';
+    tpInfoOn = window.innerWidth >= 900; tpApplyInfo();
     document.documentElement.style.overflow = 'hidden';
     gear.style.display = 'none'; panel.style.display = 'none';
     updateEdge();
@@ -1347,6 +1382,7 @@ function tpClose() {
 }
 
 tpClose_.addEventListener('click', tpClose);
+tpInfoBtn.addEventListener('click', function () { tpInfoOn = !tpInfoOn; tpApplyInfo(); });
 tpPrev.addEventListener('click', function () { tpStep(-1); });
 tpNext.addEventListener('click', function () { tpStep(1); });
 tpHd.addEventListener('click', function () { tp.orig = !tp.orig; tpHd.style.background = tp.orig ? '#007AFF' : 'rgba(255,255,255,0.15)'; if (tp.open) tpShow(); });
@@ -1384,6 +1420,32 @@ function thumbAt(t) {
     if (!a || !a.querySelector('img') || a.closest('#hs-tpv') || (t.closest && t.closest('button')) || !pvGetId(a)) return null;
     return a;
 }
+// 电脑上触发全屏预览：鼠标停在缩略图上按 空格 / F，或 Alt+点击
+var hoverThumb = null;
+document.addEventListener('mouseover', function (e) { hoverThumb = thumbAt(e.target); }, true);
+document.addEventListener('mouseout', function (e) { if (hoverThumb && !(e.relatedTarget && hoverThumb.contains(e.relatedTarget))) hoverThumb = null; }, true);
+window.addEventListener('keydown', function (e) {
+    if (tp.open || !cfg.tpreview || !hoverThumb || !hoverThumb.isConnected) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.key !== ' ' && e.key !== 'f' && e.key !== 'F') return;
+    var t = e.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable)) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    tpOpen(hoverThumb);
+}, true);
+// 全屏预览里：滚轮翻图，鼠标点一下画面关闭（触屏点一下是显示/隐藏按钮）
+var tpWheelAt = 0;
+tpEl.addEventListener('wheel', function (e) {
+    e.preventDefault();
+    if (Date.now() - tpWheelAt < 250) return;
+    tpWheelAt = Date.now();
+    tpStep(e.deltaY > 0 ? 1 : -1);
+}, { passive: false });
+tpEl.addEventListener('click', function (e) {
+    if (Date.now() - lastTouchAt < 700) return;
+    if (e.target.closest && e.target.closest('[data-tpb]')) return;
+    tpClose();
+});
 var lp = null, two = null;
 function cancelPress() { if (lp) { clearTimeout(lp.timer); lp = null; } }
 document.addEventListener('touchstart', function (e) {
