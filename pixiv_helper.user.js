@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Pixiv 助手
 // @namespace    http://tampermonkey.net/
-// @version      1.3.0
+// @version      1.3.1
 // @name:en      Pixiv Helper
 // @description:en Bookmark dialog, popular+no-manga default, mode chips, hover preview, new-tab open, keyboard nav, advanced search (+/-), touch gestures, settings panel
 // @description  接管爱心的收藏/编辑窗口 + 默认热门且不含漫画 + 全年龄/R-18/混合 + 悬停预览 + 新标签页打开 + 键盘翻页 + 高级搜索(+/-) + 触屏手势 + 设置面板
@@ -1217,6 +1217,8 @@ function tpBtn(text, title) {
 var tpClose_ = tpBtn('✕', L('关闭', 'Close'));
 var tpPrev = tpBtn('‹', L('上一张', 'Previous'));
 var tpNext = tpBtn('›', L('下一张', 'Next'));
+var tpPrevWork = tpBtn('«', L('上一个作品', 'Previous work'));
+var tpNextWork = tpBtn('»', L('下一个作品', 'Next work'));
 var tpHd = tpBtn('HD', L('切换原图', 'Toggle original'));
 tpHd.style.fontSize = '13px';
 var tpOpenBtn = tpBtn('↗', L('打开作品页', 'Open work page'));
@@ -1232,8 +1234,8 @@ var tpInfo = el('div', {
     background: 'rgba(0,0,0,0.6)', color: '#fff', fontSize: '12px', lineHeight: '1.5', display: 'none'
 });
 tpInfo.setAttribute('data-tpb', '1');
-var tpGrid = el('div', { display: 'grid', gridTemplateColumns: 'repeat(4, 40px)', gap: '4px' });
-[tpPrev, tpNext, tpHeart, tpClose_, tpHd, tpOpenBtn, tpInfoBtn].forEach(function (n) { tpGrid.appendChild(n); });
+var tpGrid = el('div', { display: 'grid', gridTemplateColumns: 'repeat(5, 40px)', gap: '4px' });
+[tpPrevWork, tpPrev, tpNext, tpNextWork, tpClose_, tpHeart, tpHd, tpOpenBtn, tpInfoBtn].forEach(function (n) { tpGrid.appendChild(n); });
 tpBar.appendChild(tpInfo);
 tpBar.appendChild(tpLabel);
 tpBar.appendChild(tpGrid);
@@ -1385,6 +1387,9 @@ tpClose_.addEventListener('click', tpClose);
 tpInfoBtn.addEventListener('click', function () { tpInfoOn = !tpInfoOn; tpApplyInfo(); });
 tpPrev.addEventListener('click', function () { tpStep(-1); });
 tpNext.addEventListener('click', function () { tpStep(1); });
+// 整套多页的作品（漫画、合集）想直接跳到上/下一个作品：不管当前翻到第几页
+tpPrevWork.addEventListener('click', function () { if (tp.open) tpWork(-1, false); });
+tpNextWork.addEventListener('click', function () { if (tp.open) tpWork(1, false); });
 tpHd.addEventListener('click', function () { tp.orig = !tp.orig; tpHd.style.background = tp.orig ? '#007AFF' : 'rgba(255,255,255,0.15)'; if (tp.open) tpShow(); });
 tpOpenBtn.addEventListener('click', function () { if (tp.cur) window.open('/artworks/' + tp.cur, '_blank'); });
 
@@ -1409,6 +1414,8 @@ window.addEventListener('keydown', function (e) {
     if (!tp.open) return;
     if (e.key === 'ArrowRight') tpStep(1);
     else if (e.key === 'ArrowLeft') tpStep(-1);
+    else if (e.key === 'ArrowDown') tpWork(1, false);      // ↑ ↓ 直接跳上/下一个作品
+    else if (e.key === 'ArrowUp') tpWork(-1, false);
     else if (e.key === 'Escape') tpClose();
     else return;
     e.preventDefault(); e.stopImmediatePropagation();
